@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Интернет-магазин</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+    <div class="container mt-4">
+        <div class="row">
+            <div class="col-md-6">
+                <div class="card mb-3">
+                    <div class="card-header">Баланс</div>
+                    <div class="card-body">
+                        <h4 id="currentBalance">Загрузка...</h4>
+                        <div class="input-group mt-2">
+                            <input type="number" class="form-control" id="topupAmount" placeholder="Сумма" value="1000">
+                            <button class="btn btn-primary" onclick="topup()">Пополнить</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">Создать заказ</div>
+                    <div class="card-body">
+                        <form onsubmit="createOrder(event)">
+                            <div class="mb-2">
+                                <label>Сумма заказа</label>
+                                <input type="number" class="form-control" id="amount" value="100" required>
+                            </div>
+                            <button type="submit" class="btn btn-success w-100" id="payButton">Оформить</button>
+                        </form>
+                        <div id="statusResult" class="mt-2"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-md-6">
+                <div class="card">
+                    <div class="card-header">
+                        История заказов
+                        <button class="btn btn-sm btn-outline-secondary float-end" onclick="loadOrders()">Обновить</button>
+                    </div>
+                    <div class="card-body" id="ordersContainer">
+                        <div class="text-muted">Загрузка...</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        const API_BASE = 'http://localhost:8080/api/v1';
+        const USER_ID = 1;
+
+        async function refreshBalance() {
+            try {
+                const res = await fetch(`${API_BASE}/payments/balance?userId=${USER_ID}`);
+                const data = await res.json();
+                document.getElementById('currentBalance').innerText = data.balance + ' ₽';
+            } catch (e) {
+                document.getElementById('currentBalance').innerText = 'Ошибка';
+            }
+        }
+
+        async function topup() {
+            const amount = document.getElementById('topupAmount').value;
+            try {
+                await fetch(`${API_BASE}/payments/topup?userId=${USER_ID}&amount=${amount}`, { method: 'POST' });
+                refreshBalance();
+            } catch (e) {
+                alert('Ошибка');
+            }
+        }
+
+        async function loadOrders() {
+            const container = document.getElementById('ordersContainer');
+            container.innerHTML = 'Загрузка...';
+            try {
+                const res = await fetch(`${API_BASE}/orders?userId=${USER_ID}`);
+                const orders = await res.json();
+                if (orders.length === 0) {
+                    container.innerHTML = '<div class="text-muted">Нет заказов</div>';
+                    return;
+                }
+                let html = '<table class="table table-sm"><thead><tr><th>ID</th><th>Сумма</th><th>Статус</th></tr></thead><tbody>';
+                orders.forEach(order => {
+                    const badge = order.status === 'FINISHED' ? 'bg-success' : (order.status === 'CANCELLED' ? 'bg-danger' : 'bg-warning');
+                    html += `<tr><td><small>${order.id.substring(0, 8)}...</small></td><td>${order.amount} ₽</td><td><span class="badge ${badge}">${order.status}</span></td></tr>`;
+                });
+                html += '</tbody></table>';
+                container.innerHTML = html;
+            } catch (e) {
+                container.innerHTML = '<div class="text-danger">Ошибка</div>';
+            }
+        }
+
+        async function createOrder(e) {
+            e.preventDefault();
+            const amount = document.getElementById('amount').value;
+            const btn = document.getElementById('payButton');
+            const resultDiv = document.getElementById('statusResult');
+            
+            btn.disabled = true;
+            resultDiv.innerHTML = '<div class="alert alert-info">Создание...</div>';
+
+            try {
+                const res = await fetch(`${API_BASE}/orders`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ userId: USER_ID, amount: amount })
+                });
+                const order = await res.json();
+                resultDiv.innerHTML = `<div class="alert alert-warning">Заказ создан. Обработка...</div>`;
+                pollStatus(order.id);
+            } catch (err) {
+                resultDiv.innerHTML = '<div class="alert alert-danger">Ошибка</div>';
+                btn.disabled = false;
+            }
+        }
+
+        function pollStatus(orderId) {
+            const resultDiv = document.getElementById('statusResult');
+            const btn = document.getElementById('payButton');
+            const interval = setInterval(async () => {
+                try {
+                    const res = await fetch(`${API_BASE}/orders/${orderId}`);
+                    const order = await res.json();
+                    if (order.status === 'FINISHED') {
+                        resultDiv.innerHTML = '<div class="alert alert-success">Оплачено</div>';
+                        clearInterval(interval);
+                        btn.disabled = false;
+                        refreshBalance();
+                        loadOrders();
+                    } else if (order.status === 'CANCELLED') {
+                        resultDiv.innerHTML = '<div class="alert alert-danger">Отменено</div>';
+                        clearInterval(interval);
+                        btn.disabled = false;
+                        loadOrders();
+                    }
+                } catch (e) {}
+            }, 1000);
+        }
+
+        refreshBalance();
+        loadOrders();
+    </script>
+</body>
+</html>
